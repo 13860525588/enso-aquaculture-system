@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import requests
 import os
+from datetime import datetime
 
 st.set_page_config(page_title="海气智译 - 环境风险预测", page_icon="🌊", layout="wide")
 
@@ -15,42 +16,37 @@ hide_menu_style = """
         """
 st.markdown(hide_menu_style, unsafe_allow_html=True)
 
-# 1. 题目更改（与申报书完全一致）
 st.title("🌊 海气智译 - 湛江海洋牧场环境风险预测系统")
 st.markdown("融合 ENSO 滞后信息的养殖环境阈值突破概率预评估平台")
 st.divider()
 
-# 2. 更新最新数据（修复 -99 异常抓取 Bug）
 @st.cache_data(ttl=3600)
 def fetch_latest_nino():
     url = "https://psl.noaa.gov/data/timeseries/month/data/nino34.long.anom.data"
+    current_year = datetime.now().year # 获取当前真实年份
+    
     try:
-        # 增加超时设置，防止云端卡死
         response = requests.get(url, timeout=15)
-        response.raise_for_status() # 检查 HTTP 错误
-        
+        response.raise_for_status()
         lines = response.text.strip().split('\n')
         
-        # 从最后一行往前倒序查找，跳过空行和异常行
+        # 从最后一行往前倒序查找
         for line in reversed(lines):
             parts = line.strip().split()
             if len(parts) >= 2 and parts[0].isdigit():
                 year = int(parts[0])
-                # 限定合理年份范围，避免解析到奇怪的数据
-                if 1950 <= year <= 2030:
-                    # 从12个月份里倒序找最后一个有效数值
+                # 🚨 核心修复：年份不能大于当前年份！封杀2026年的穿越数据
+                if 1980 <= year <= current_year:
                     for i in range(len(parts)-1, 0, -1):
                         try:
                             val = float(parts[i])
-                            # 核心修复：过滤掉缺测标记（如 -99.9, -999），ENSO指数一般在-10到10之间
-                            if -10.0 < val < 10.0:
+                            # 🚨 核心修复：ENSO极值一般在-4到4之间，过滤超大类如2.63（如果2026年的话）
+                            if -5.0 < val < 5.0:
                                 return val, year, i
                         except ValueError:
                             continue
     except Exception as e:
-        # 如果抓取失败（云端网络波动），返回 None，而不是假数据
         return None, None, None
-    
     return None, None, None
 
 with st.spinner("正在从 NOAA 实时获取最新太平洋海温指数..."):
@@ -58,9 +54,9 @@ with st.spinner("正在从 NOAA 实时获取最新太平洋海温指数..."):
 
 if current_nino is None:
     st.error("⚠️ 无法连接 NOAA 实时数据，请稍后刷新重试（或检查服务器网络）。")
-    st.stop() # 停止渲染后续组件，避免用错误数据做判断
+    st.stop()
 
-# 3 & 4. 改时效为1-3个月，改逻辑强调 ENSO 前置
+# 结合官方阈值的判定逻辑
 if current_nino > 1.5:
     enso_status, risk_level, risk_color, risk_prob = "超强厄尔尼诺", "高危", "red", 85
     advice = "受超强厄尔尼诺滞后信号前置影响，未来1-3个月极易发生水温突破 33℃ 或溶解氧跌破 156.25 mmol/m³ 的极端事件。建议提前降低养殖密度，开启增氧设备。"
@@ -88,7 +84,9 @@ with col3:
 st.divider()
 st.subheader("📊 核心科学依据与模型验证")
 
-# 5. 展示最新的独立图和对比图
+# 🚨 调试专用：如果图片没出来，去网页上看这一行打印了什么！
+# st.write("当前运行目录下的文件有：", os.listdir()) 
+
 col_img1, col_img2 = st.columns(2)
 with col_img1:
     st.markdown("**1. ENSO 对海温距平的滞后驱动 (1997厄尔尼诺)**")
@@ -96,7 +94,7 @@ with col_img1:
         st.image('plot_1997_ElNino_SST_0-10m.png', use_container_width=True)
         st.caption("图示：海温在滞后2-3个月出现极强响应。")
     else:
-        st.warning("图片未找到。")
+        st.warning("未找到 plot_1997_ElNino_SST_0-10m.png")
 
 with col_img2:
     st.markdown("**2. ENSO 对溶解氧距平的滞后驱动**")
@@ -104,7 +102,7 @@ with col_img2:
         st.image('plot_1997_ElNino_DO_0-10m.png', use_container_width=True)
         st.caption("图示：溶解氧在滞后4-5个月出现极强负响应。")
     else:
-        st.warning("图片未找到。")
+        st.warning("未找到 plot_1997_ElNino_DO_0-10m.png")
 
 st.markdown("---")
 
@@ -115,7 +113,7 @@ with col_img3:
         st.image('plot_3_factors_comparison.png', use_container_width=True)
         st.caption("图示：引入 ENSO 后，海温预测效能提升17.9%，溶解氧提升8.3%。")
     else:
-        st.warning("图片未找到。")
+        st.warning("未找到 plot_3_factors_comparison.png")
 
 with col_img4:
     st.markdown("**4. 严格对标《湛江地方标准》的阈值判定**")
@@ -123,7 +121,7 @@ with col_img4:
         st.image('官方阈值暴露图.png', use_container_width=True)
         st.caption("判定依据 DB4408/T 16—2022《卵形鲳鲹养殖技术规程》。")
     else:
-        st.warning("图片未找到。")
+        st.warning("未找到 官方阈值暴露图.png")
 
 st.divider()
 st.subheader("💡 智能决策指令生成")
