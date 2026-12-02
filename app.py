@@ -20,32 +20,45 @@ st.title("🌊 海气智译 - 湛江海洋牧场环境风险预测系统")
 st.markdown("融合 ENSO 滞后信息的养殖环境阈值突破概率预评估平台")
 st.divider()
 
-# 2. 更新最新数据（修复 NOAA 抓取，防止抓到最后一行空值）
+# 2. 更新最新数据（修复 -99 异常抓取 Bug）
 @st.cache_data(ttl=3600)
 def fetch_latest_nino():
     url = "https://psl.noaa.gov/data/timeseries/month/data/nino34.long.anom.data"
     try:
-        response = requests.get(url)
+        # 增加超时设置，防止云端卡死
+        response = requests.get(url, timeout=15)
+        response.raise_for_status() # 检查 HTTP 错误
+        
         lines = response.text.strip().split('\n')
+        
         # 从最后一行往前倒序查找，跳过空行和异常行
         for line in reversed(lines):
             parts = line.strip().split()
             if len(parts) >= 2 and parts[0].isdigit():
                 year = int(parts[0])
-                # 找到该年最后一个非空月份的数据
-                for i in range(len(parts)-1, 0, -1):
-                    try:
-                        val = float(parts[i])
-                        return val, year, i
-                    except ValueError:
-                        continue
-    except Exception:
-        pass
-    # 兜底数据：若网络失败，默认展示最新真实数据（如2024年9月）
-    return 1.2, 2024, 9
+                # 限定合理年份范围，避免解析到奇怪的数据
+                if 1950 <= year <= 2030:
+                    # 从12个月份里倒序找最后一个有效数值
+                    for i in range(len(parts)-1, 0, -1):
+                        try:
+                            val = float(parts[i])
+                            # 核心修复：过滤掉缺测标记（如 -99.9, -999），ENSO指数一般在-10到10之间
+                            if -10.0 < val < 10.0:
+                                return val, year, i
+                        except ValueError:
+                            continue
+    except Exception as e:
+        # 如果抓取失败（云端网络波动），返回 None，而不是假数据
+        return None, None, None
+    
+    return None, None, None
 
 with st.spinner("正在从 NOAA 实时获取最新太平洋海温指数..."):
     current_nino, data_year, data_month = fetch_latest_nino()
+
+if current_nino is None:
+    st.error("⚠️ 无法连接 NOAA 实时数据，请稍后刷新重试（或检查服务器网络）。")
+    st.stop() # 停止渲染后续组件，避免用错误数据做判断
 
 # 3 & 4. 改时效为1-3个月，改逻辑强调 ENSO 前置
 if current_nino > 1.5:
@@ -75,7 +88,7 @@ with col3:
 st.divider()
 st.subheader("📊 核心科学依据与模型验证")
 
-# 5. 删掉旧图，换成最新的独立图和对比图
+# 5. 展示最新的独立图和对比图
 col_img1, col_img2 = st.columns(2)
 with col_img1:
     st.markdown("**1. ENSO 对海温距平的滞后驱动 (1997厄尔尼诺)**")
