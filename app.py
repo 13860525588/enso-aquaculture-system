@@ -45,13 +45,12 @@ THETAO_HIST_FILES = ["web_thetao_history.csv", "thetao_history.csv"]
 HIST_FILES = ["history_elements.csv", "obs_history.csv"]     # 列 date,element,value
 
 # ================= 1. 页面基础 =================
-st.set_page_config(page_title="海气智译 - 环境风险预测系统", page_icon="🌊", layout="wide")
+st.set_page_config(page_title="海气智译——湛江海洋牧场环境风险预测系统", page_icon="🌊", layout="wide")
 st.markdown("<style>#MainMenu{visibility:hidden;}footer{visibility:hidden;}</style>",
             unsafe_allow_html=True)
 
-# 用户要求：标题中"-后面的名称"与下方小标题互换
-st.title("🌊 海气智译 - 融合 ENSO 滞后信息的养殖环境风险预警平台")
-st.caption("湛江海洋牧场环境风险预测系统")
+# 网页标题与申报书作品名称一致
+st.title("🌊 \u201c海气智译\u201d——融合 ENSO 滞后信息的湛江海洋牧场环境风险预测系统")
 st.divider()
 
 # ================= 2. 分级与口径说明 =================
@@ -292,10 +291,12 @@ with st.expander("📊 模型效能：ENSO 增益（RMSE 改善幅度，非概�
 # ================= 9. 三要素图 =================
 st.subheader("📈 三要素历史观测与未来 3 个月连续预报")
 st.markdown("""
-**图例**：🟢绿线=历史/气候态；🟠橙点划线=程序预报的未来1-3个月。
-🌡️海温图 **22~28℃ 适宜区为半透明浅灰底**，黑虚线为 18/33℃ 越限阈值；
-🧂盐度阈值 15~35；💧溶解氧阈值 ≥5.0 mg/L（≈156.25 mmol/m³，越限方向为偏低，历史与预报均未越界）。
-*注：独立检验仅支撑提前 1 个月，2-3 个月为基于滞后相关窗口的讨论。*
+**图例说明**：
+* 🟢 **绿线**：模型学习的历史训练集；🔴 **红线**：用于检验模型的真实测试集；🔵 **蓝虚线**：测试集滚动回测；🟠 **橙点划线**：从最新月份顺滑延伸的**未来 1–3 个月预报**。
+* 🌡️ **海温图**：黑色虚线为 **18~33 ℃ 越限阈值**；**浅灰半透明色带为 22~28 ℃ 适宜生长区间**，预测超出区间时提示"水温偏高/偏低"。
+* 🧂 **盐度图**：阈值 **15~35**（广盐性鱼类，真实数据常高于下限属正常）；因纵轴自适应后阈值超出显示范围，仅作文字标注。
+* 💧 **溶解氧图**：阈值 **≥5.0 mg/L（≈156.25 mmol/m³）**（越限方向为偏低）；历史与预报均在阈值线以上，无越界风险。
+* 三张图的变化趋势与上方"风险等级"提示一一对应。*注：独立检验仅支撑提前 1 个月，2-3 个月为基于滞后相关窗口的讨论。*
 """)
 
 def render_thetao_chart():
@@ -339,14 +340,19 @@ def render_thetao_chart():
     except Exception:
         return None
 
-thetao_img = render_thetao_chart()
+# 优先显示原本的模型长序列预测图；仅当图片缺失时才用程序重绘图回退
+thetao_img = None if os.path.exists('web_thetao_forecast.png') else render_thetao_chart()
 st.markdown("##### ① 水温（℃）：历史观测 + 未来 3 个月预报")
-if thetao_img and os.path.exists(thetao_img):
-    st.image(thetao_img, use_container_width=True)
-    st.caption(f"浅灰半透明底=22~28℃适宜区；黑虚线=18/33℃越限阈值。σ分级：**{GRADE_TEXT[risk_level]}**｜{temp_warn}")
-elif os.path.exists('web_thetao_forecast.png'):
+if os.path.exists('web_thetao_forecast.png'):
     st.image('web_thetao_forecast.png', use_container_width=True)
-    st.caption("注：图片 22~28℃ 适宜区应设为半透明浅灰底（绘图脚本用 ax.axhspan(22,28,color='lightgray',alpha=0.45)）。")
+    st.caption(f"对应风险：**{GRADE_TEXT[risk_level]}**｜{temp_warn}")
+elif thetao_img and os.path.exists(thetao_img):
+    st.image(thetao_img, use_container_width=True)
+    st.caption("（回退图：模型长序列图 web_thetao_forecast.png 未部署，此图为程序按气候态+ENSO滞后回归重绘，"
+               "22~28℃ 适宜区已用半透明浅灰底；正式部署时请以模型长序列图替换。）"
+               f"σ分级：**{GRADE_TEXT[risk_level]}**｜{temp_warn}")
+else:
+    st.warning("未找到海温预测图 web_thetao_forecast.png。")
 
 st.markdown("##### ② 盐度（psu）：历史观测 + 未来 3 个月预报")
 if os.path.exists('web_so_forecast.png'):
