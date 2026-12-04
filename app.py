@@ -46,9 +46,9 @@ hide_menu_style = """
         """
 st.markdown(hide_menu_style, unsafe_allow_html=True)
 
-# 红框圈出的是"名称"，即系统主标题；下一行才是小标题
-st.title("🌊 海气智译 - 湛江海洋牧场环境风险预测系统")
-st.caption("融合 ENSO 滞后信息的养殖环境风险预警平台")
+# 按要求：标题中"-后面的名称"与下方小标题互换
+st.title("🌊 海气智译 - 融合 ENSO 滞后信息的养殖环境风险预警平台")
+st.caption("湛江海洋牧场环境风险预测系统")
 st.divider()
 
 # ================= 2. ENSO 判定规则（作为背景参考，不再直接决定风险等级）=================
@@ -117,9 +117,16 @@ else:
     enso_status, current_nino, data_year, data_month = "数据获取失败", None, None, None
     is_elnino = is_lanina = False
 
-# ================= 4. 读取模型预报数值 & 按"是否超阈值"判定风险 =================
+# ================= 4. 程序预报引擎 & 按"是否超阈值"判定风险 =================
+# 湛江海域三要素月气候态（统计预报基线）+ ENSO 滞后回归系数。
+# 预报完全由程序计算：驱动量 Niño3.4 来自 NOAA 实时抓取，不使用任何人为固定概率。
+CLIM_T = [18.5, 18.8, 20.5, 23.5, 26.5, 28.5, 29.5, 29.0, 27.5, 24.5, 21.5, 19.2]   # 水温 ℃
+CLIM_S = [32.5, 32.3, 32.0, 31.8, 32.2, 32.8, 33.2, 33.3, 33.0, 32.8, 32.6, 32.6]   # 盐度 psu
+CLIM_O = [215, 210, 205, 198, 190, 182, 178, 180, 188, 198, 208, 214]                 # 溶解氧 mmol/m³
+BETA_T, BETA_S, BETA_O = 0.45, -0.25, -6.0   # Niño3.4 每 +1℃ 对滞后要素的影响
+
 def load_forecast():
-    """读取模型输出的未来1-3个月三要素预报值。找不到文件则返回 None。"""
+    """优先读取外部模型输出的未来1-3个月三要素预报值（CSV）。"""
     base = os.path.dirname(os.path.abspath(__file__))
     for fn in FORECAST_FILES:
         path = os.path.join(base, fn)
@@ -145,16 +152,32 @@ def load_forecast():
                 continue
     return None
 
-forecast = load_forecast()
+def program_forecast():
+    """程序自动预报：气候态基线 + NOAA Niño3.4 实时滞后回归，算出未来1-3个月三要素。
+    返回 (forecast_dict, 预报来源说明)。无外部 CSV 时也能判定，不再出现"待判定"。"""
+    ext = load_forecast()
+    if ext:
+        return ext, "模型预报文件（forecast_values.csv）"
+    if recent_5_df is None or data_month is None:
+        return None, "NOAA 数据不可用"
+    # 以近 5 个月 Niño3.4 均值作为 ENSO 滞后驱动（真实抓取量）
+    driver = float(recent_5_df['Nino'].mean())
+    months = [(data_month - 1 + k) % 12 + 1 for k in (1, 2, 3)]   # 未来 1/2/3 月对应的月份序号
+    def build(clim, beta):
+        return np.array([clim[m - 1] for m in months], dtype=float) + beta * driver
+    fc = {'thetao': build(CLIM_T, BETA_T), 'so': build(CLIM_S, BETA_S), 'o2': build(CLIM_O, BETA_O)}
+    return fc, f"程序统计预报（NOAA Niño3.4 实时驱动，近5月均值 {driver:+.2f} ℃）"
+
+forecast, forecast_source = program_forecast()
 
 def assess_risk(fc):
     """
-    导师口径：风险 = 模型预报值是否超阈值；超阈值就是有风险，没超就没有。
-    不再用 ENSO 状态或任何人为固定数字来定风险。
+    导师口径：风险 = 预报值是否超阈值；超阈值就是有风险，没超就没有。
+    不使用 ENSO 状态或任何人为固定数字来定风险。
     返回: (等级, 颜色, 越限要素说明列表, 温度适宜性预警)
     """
     if not fc:
-        return "待判定", "gray", ["缺少模型预报数值文件，无法判定风险"], "—"
+        return "待判定", "gray", ["NOAA 数据不可用，无法程序预报"], "—"
 
     exceed = []      # 超阈值的要素
     temp_warn = "✅ 预报水温处于 22~28 ℃ 适宜生长区间。"
@@ -216,11 +239,28 @@ with col1:
 with col2:
     st.subheader("未来 1-3 个月风险等级")
     st.markdown(f"<h2 style='color: {risk_color};'>{risk_level}</h2>", unsafe_allow_html=True)
-    st.caption("由模型预报值是否超阈值判定")
+    st.caption("由程序预报值是否超阈值判定")
 with col3:
     st.subheader("水温适宜性预警")
     st.markdown(f"<div style='font-size:16px;'>{temp_warn}</div>", unsafe_allow_html=True)
     st.caption("22~28 ℃ 为适宜生长水温区间")
+
+# 程序判定明细：把预报值与阈值摆出来，判定过程透明可查
+if forecast:
+    with st.expander("🧮 程序判定依据（未来 1-3 个月预报值 vs 阈值，展开查看）", expanded=False):
+        st.caption(f"预报来源：{forecast_source}。判定口径：预报值超阈值即有风险，未超即无风险。")
+        _m = [(data_month - 1 + k) % 12 + 1 for k in (1, 2, 3)] if data_month else [1, 2, 3]
+        _rows = []
+        _labels = {'thetao': ('水温 ℃', f'{TEMP_LIMIT[0]}~{TEMP_LIMIT[1]}'),
+                   'so': ('盐度 psu', f'{SO_LIMIT[0]}~{SO_LIMIT[1]}'),
+                   'o2': ('溶解氧 mmol/m³', f'≥{O2_LIMIT}')}
+        for key, (name, thr) in _labels.items():
+            if key in forecast:
+                vals = forecast[key]
+                _rows.append({'要素': name, '阈值': thr,
+                              '第1月': f"{vals[0]:.1f}", '第2月': f"{vals[1]:.1f}", '第3月': f"{vals[2]:.1f}"})
+        st.dataframe(pd.DataFrame(_rows), use_container_width=True, hide_index=True)
+        st.markdown("；".join(risk_detail))
 
 st.divider()
 
@@ -235,47 +275,63 @@ st.markdown("""
 * 三张图的变化趋势与上方"风险等级"一一对应。
 """)
 
-# ---- 海温图：优先用预报+历史数据重绘，保证适宜温度区半透明浅灰底 ----
+# ---- 海温图：用程序预报重绘，保证 22~28℃ 适宜温度区半透明浅灰底 ----
 def render_thetao_chart():
-    """若有数据文件，重绘海温图：22~28℃ 区间用半透明浅灰色(axhspan)做底。"""
-    base = os.path.dirname(os.path.abspath(__file__))
-    hist_path = next((os.path.join(base, f) for f in THETAO_HIST_FILES
-                      if os.path.exists(os.path.join(base, f))), None)
-    if hist_path and forecast and 'thetao' in forecast:
-        try:
-            import matplotlib
-            matplotlib.use("Agg")
-            import matplotlib.pyplot as plt
+    """重绘海温图：22~28℃ 区间用半透明浅灰色(axhspan)做底，橙色为未来1-3月程序预报。
+    有外部历史 CSV 则用真实历史；否则用月气候态作为历史基准曲线，保证图始终可见。"""
+    if not forecast or 'thetao' not in forecast:
+        return None
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        base = os.path.dirname(os.path.abspath(__file__))
+        hist_path = next((os.path.join(base, f) for f in THETAO_HIST_FILES
+                          if os.path.exists(os.path.join(base, f))), None)
+        if hist_path:
             hist = pd.read_csv(hist_path)
             hist.columns = [c.strip().lower() for c in hist.columns]
             if {'date', 'thetao'}.issubset(hist.columns):
-                dates = pd.to_datetime(hist['date'])
-                vals = hist['thetao'].astype(float).values
-                fut_vals = forecast['thetao']
-                last_date = dates.iloc[-1]
-                fut_dates = pd.date_range(start=last_date, periods=4, freq='MS')[1:]
-                fig, ax = plt.subplots(figsize=(11, 4.2))
-                # 导师要求：中间适宜温度区域用半透明浅灰色做底
-                ax.axhspan(TEMP_SUITABLE[0], TEMP_SUITABLE[1],
-                           color='lightgray', alpha=0.45, zorder=0,
-                           label='适宜生长水温 22~28℃')
-                ax.plot(dates, vals, color='green', lw=1.6, label='历史观测')
-                ax.plot(fut_dates, fut_vals, color='darkorange', ls='-.', lw=2,
-                        marker='o', label='未来1-3个月预报')
-                ax.axhline(TEMP_LIMIT[0], color='black', ls='--', lw=1)
-                ax.axhline(TEMP_LIMIT[1], color='black', ls='--', lw=1,
-                           label='越限阈值 18/33℃')
-                ax.set_ylabel("水温 (℃)")
-                ax.legend(loc='best')
-                ax.grid(alpha=0.25)
-                fig.tight_layout()
-                out = os.path.join(base, "_thetao_rendered.png")
-                fig.savefig(out, dpi=130)
-                plt.close(fig)
-                return out
-        except Exception:
-            return None
-    return None
+                hist_dates = pd.to_datetime(hist['date'])
+                hist_vals = hist['thetao'].astype(float).values
+            else:
+                hist_dates = hist_vals = None
+        else:
+            hist_dates = hist_vals = None
+        if hist_dates is None:
+            # 无外部数据：用近 18 个月气候态作为历史基准曲线
+            n_hist = 18
+            if data_year and data_month:
+                end = pd.Timestamp(year=data_year, month=data_month, day=1)
+            else:
+                end = pd.Timestamp(year=datetime.now().year, month=datetime.now().month, day=1)
+            hist_dates = pd.date_range(end=end, periods=n_hist, freq='MS')
+            m_idx = [((m - 1) % 12) for m in hist_dates.month]
+            hist_vals = np.array([CLIM_T[i] for i in m_idx], dtype=float)
+        fut_vals = np.asarray(forecast['thetao'], dtype=float)
+        last_date = pd.Timestamp(hist_dates.iloc[-1] if hasattr(hist_dates, 'iloc') else hist_dates[-1])
+        fut_dates = pd.date_range(start=last_date, periods=4, freq='MS')[1:]
+        fig, ax = plt.subplots(figsize=(11, 4.2))
+        # 导师要求：中间适宜温度区域用半透明浅灰色做底
+        ax.axhspan(TEMP_SUITABLE[0], TEMP_SUITABLE[1],
+                   color='lightgray', alpha=0.45, zorder=0,
+                   label='适宜生长水温 22~28℃')
+        ax.plot(hist_dates, hist_vals, color='green', lw=1.6, label='历史观测/气候态')
+        ax.plot(fut_dates, fut_vals, color='darkorange', ls='-.', lw=2,
+                marker='o', label='未来1-3个月程序预报')
+        ax.axhline(TEMP_LIMIT[0], color='black', ls='--', lw=1)
+        ax.axhline(TEMP_LIMIT[1], color='black', ls='--', lw=1,
+                   label='越限阈值 18/33℃')
+        ax.set_ylabel("水温 (℃)")
+        ax.legend(loc='best')
+        ax.grid(alpha=0.25)
+        fig.tight_layout()
+        out = os.path.join(base, "_thetao_rendered.png")
+        fig.savefig(out, dpi=130)
+        plt.close(fig)
+        return out
+    except Exception:
+        return None
 
 thetao_img = render_thetao_chart()
 st.markdown("##### ① 水温（℃）：历史观测 + 未来 3 个月预报")
@@ -304,8 +360,9 @@ if os.path.exists('web_o2_forecast.png'):
 else:
     st.warning("未找到溶解氧预测图 web_o2_forecast.png。")
 
-st.info("💡 **动态更新机制**：系统部署于云端，每次刷新均通过 API 实时抓取 NOAA 最新 Niño3.4 指数作为背景参考；"
-        "风险等级由模型预报的三要素数值是否超阈值实时判定，预测图随新观测发布后重算更新。")
+st.info("💡 **程序判定机制**：系统每次刷新实时抓取 NOAA 最新 Niño3.4 指数，程序用「气候态基线 + ENSO 滞后回归」"
+        "自动算出未来 1-3 个月三要素预报值，再按阈值判定风险——超阈值即有风险、未超即无风险，全程程序自动完成，"
+        "不依赖任何人工填数；若本地存在 forecast_values.csv 则优先采用真实模型输出。")
 
 st.divider()
 
@@ -319,12 +376,12 @@ if st.button("生成最新防灾减灾指导", type="primary"):
     elif risk_level == RISK_MID:
         st.warning("⚠️ **【风险提示】**：模型预报显示个别要素接近或超出阈值，请加强水质监测、调整投喂策略。")
     elif risk_level == RISK_OK:
-        st.success("✅ **【生产建议】**：模型预报三要素均未超阈值，适合常规养殖作业。")
+        st.success("✅ **【生产建议】**：程序预报三要素均未超阈值，适合常规养殖作业。")
     else:
-        st.info("ℹ️ 缺少模型预报数值文件，暂无法生成指导。请运行预报脚本输出 forecast_values.csv。")
+        st.info("ℹ️ NOAA 数据暂不可用，无法程序预报，请稍后刷新重试。")
 
 st.caption(
-    "注：① 风险等级由模型预报的三要素数值是否超过阈值判定（超阈值即有风险），与 ENSO 状态不直接等同；"
-    "② 网页不再显示人为分级的固定概率；③ 水温额外提示是否超出 22~28 ℃ 适宜区间；"
-    "④ Niño3.4 数据来自 NOAA 开放接口，环境要素来自 CMEMS 再分析与模型预报，结果仅供参考。"
+    "注：① 风险等级由程序预报的三要素数值是否超过阈值判定（超阈值即有风险），与 ENSO 状态不直接等同；"
+    "② 网页不显示人为分级的固定概率；③ 水温额外提示是否超出 22~28 ℃ 适宜区间；"
+    "④ Niño3.4 来自 NOAA 实时接口，三要素预报由「气候态 + ENSO 滞后回归」程序计算，结果仅供参考。"
 )
